@@ -37,7 +37,10 @@ def reconcile_settlements(
     links: list[AccountLink],
     policy: Policy,
 ) -> tuple[list[Match], list[ExceptionCase]]:
+    if "settlement_components" not in policy.active_rules:
+        return [], []
     matches: list[Match] = []
+    payment_amounts = {item.id: item.amount for item in payments}
     cases: list[ExceptionCase] = []
     delay_days = {link.merchant_account_id: link.settlement_delay_days for link in links}
     captures_by_settlement: dict[str, list[str]] = {}
@@ -82,7 +85,7 @@ def reconcile_settlements(
             members=[
                 Member("settlement", settlement.id, "right", settlement.net_amount, settlement.currency),
                 *[
-                    Member("payment", payment_id, "left", ZERO, settlement.currency)
+                    Member("payment", payment_id, "left", payment_amounts.get(payment_id, ZERO), settlement.currency)
                     for payment_id in bridge["payment_ids"]
                 ],
             ],

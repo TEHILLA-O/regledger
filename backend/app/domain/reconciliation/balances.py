@@ -20,6 +20,8 @@ def reconcile_balances(
     bank_transactions: list[BankTxnView],
     policy: Policy,
 ) -> tuple[list[Match], list[ExceptionCase]]:
+    if "balance_equation" not in policy.active_rules:
+        return [], []
     matches: list[Match] = []
     cases: list[ExceptionCase] = []
     grouped: dict[tuple[str, str], list[BalanceView]] = defaultdict(list)

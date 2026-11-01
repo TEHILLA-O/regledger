@@ -59,7 +59,8 @@ def reconcile_invoices(
 
     allocated_by_invoice: dict[str, list[tuple[PaymentView, Decimal, str]]] = defaultdict(list)
 
-    for allocation in sorted(allocations, key=lambda row: (row.invoice_id, row.payment_id, row.id)):
+    explicit_rows = allocations if "explicit_allocation" in policy.active_rules else []
+    for allocation in sorted(explicit_rows, key=lambda row: (row.invoice_id, row.payment_id, row.id)):
         invoice = invoice_by_id.get(allocation.invoice_id)
         payment = payment_by_id.get(allocation.payment_id)
         if invoice is None or payment is None or payment.status != "captured":
@@ -88,58 +89,30 @@ def reconcile_invoices(
         if payment.invoice_reference:
             referenced[payment.invoice_reference].append(payment)
 
-    for invoice in sorted(invoices, key=lambda row: row.external_id):
-        if invoice.id in allocated_by_invoice:
-            continue
-        if invoice.status == "cancelled":
-            continue
-        candidates = [
-            payment
-            for payment in referenced.get(invoice.external_id, [])
-            if payment.account_id == invoice.account_id
-            and payment.currency == invoice.currency
-            and remaining.get(payment.id, ZERO) > ZERO
-        ]
-        candidates.sort(key=lambda row: (row.transaction_date, row.external_id))
-        for payment in candidates:
-            if open_amount[invoice.id] <= ZERO:
-                break
-            take = allocate_without_overflow(remaining[payment.id], open_amount[invoice.id])
-            take = money(take, invoice.currency, policy.rounding)
-            if take <= ZERO:
-                continue
-            remaining[payment.id] = money(remaining[payment.id] - take, payment.currency, policy.rounding)
-            open_amount[invoice.id] = money(open_amount[invoice.id] - take, invoice.currency, policy.rounding)
-            allocated_by_invoice[invoice.id].append((payment, take, "reference"))
-            proposed.append(
-                AllocationView(
-                    id=f"engine:{payment.id}:{invoice.id}",
-                    payment_id=payment.id,
-                    invoice_id=invoice.id,
-                    amount=take,
-                    currency=invoice.currency,
-                    source="engine",
-                )
-            )
+    if "trusted_reference" in policy.active_rules:
+        _allocate_by_reference(invoices, referenced, remaining, open_amount, allocated_by_invoice, proposed, policy)
 
     # Weak matches only where one invoice and one payment point at each other.
-    unmatched_invoices = [] if not policy.enable_weak_amount_match else [
+    use_weak = policy.enable_weak_amount_match and "exact_amount_unique" in policy.active_rules
+    unmatched_invoices = [] if not use_weak else [
         invoice
         for invoice in invoices
         if invoice.id not in allocated_by_invoice and invoice.status != "cancelled" and open_amount[invoice.id] > ZERO
     ]
-    free_payments = [
-        payment
-        for payment in payments
-        if payment.status == "captured"
-        and payment.id not in duplicate_ids
-        and remaining.get(payment.id, ZERO) > ZERO
-        and not payment.invoice_reference
-    ]
+    free_by_account: dict[tuple[str, str], list[PaymentView]] = defaultdict(list)
+    if use_weak:
+        for payment in payments:
+            if (
+                payment.status == "captured"
+                and payment.id not in duplicate_ids
+                and remaining.get(payment.id, ZERO) > ZERO
+                and not payment.invoice_reference
+            ):
+                free_by_account[(payment.account_id, payment.currency)].append(payment)
     pair_candidates: dict[str, list[PaymentView]] = defaultdict(list)
     payment_hits: dict[str, list[InvoiceView]] = defaultdict(list)
     for invoice in unmatched_invoices:
-        for payment in free_payments:
+        for payment in free_by_account.get((invoice.account_id, invoice.currency), []):
             if not _weak_candidate(invoice, payment, remaining[payment.id], policy):
                 continue
             pair_candidates[invoice.id].append(payment)
@@ -431,6 +404,40 @@ def _duplicate_payment_ids(payments: list[PaymentView]) -> set[str]:
         for extra in ordered[1:]:
             duplicates.add(extra.id)
     return duplicates
+
+
+def _allocate_by_reference(invoices, referenced, remaining, open_amount, allocated_by_invoice, proposed, policy: Policy) -> None:
+    for invoice in sorted(invoices, key=lambda row: row.external_id):
+        if invoice.id in allocated_by_invoice or invoice.status == "cancelled":
+            continue
+        candidates = [
+            payment
+            for payment in referenced.get(invoice.external_id, [])
+            if payment.account_id == invoice.account_id
+            and payment.currency == invoice.currency
+            and remaining.get(payment.id, ZERO) > ZERO
+        ]
+        candidates.sort(key=lambda row: (row.transaction_date, row.external_id))
+        for payment in candidates:
+            if open_amount[invoice.id] <= ZERO:
+                break
+            take = allocate_without_overflow(remaining[payment.id], open_amount[invoice.id])
+            take = money(take, invoice.currency, policy.rounding)
+            if take <= ZERO:
+                continue
+            remaining[payment.id] = money(remaining[payment.id] - take, payment.currency, policy.rounding)
+            open_amount[invoice.id] = money(open_amount[invoice.id] - take, invoice.currency, policy.rounding)
+            allocated_by_invoice[invoice.id].append((payment, take, "reference"))
+            proposed.append(
+                AllocationView(
+                    id=f"engine:{payment.id}:{invoice.id}",
+                    payment_id=payment.id,
+                    invoice_id=invoice.id,
+                    amount=take,
+                    currency=invoice.currency,
+                    source="engine",
+                )
+            )
 
 
 def _weak_candidate(invoice: InvoiceView, payment: PaymentView, remaining: Decimal, policy: Policy) -> bool:

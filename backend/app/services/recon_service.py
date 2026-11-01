@@ -13,11 +13,12 @@ import time
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from app.domain.reconciliation.engine import reconcile_all
 from app.domain.reconciliation.inputs import ReconInputs
+from app.domain.reconciliation.types import DEFAULT_ACTIVE_RULES
 from app.domain.reconciliation.types import (
     AccountLink,
     AllocationView,
@@ -47,8 +48,10 @@ from app.models.financial import (
     Settlement,
     SettlementLine,
 )
+from app.models.mixins import new_id
 from app.models.operations import AppSetting
 from app.models.reconciliation import (
+    ReconciliationRule,
     ExceptionEvidence,
     ExceptionStatusHistory,
     ReconciliationException,
@@ -73,11 +76,47 @@ def _scalars_in(session: Session, model, column, ids: list[str]):
     return rows
 
 
+RULE_CATALOGUE = (
+    ("trusted_reference", "Trusted external reference", "invoice_payment", 10),
+    ("explicit_allocation", "Explicit allocation", "invoice_payment", 20),
+    ("exact_amount_unique", "Unique amount and date", "invoice_payment", 40),
+    ("settlement_components", "Settlement component bridge", "payment_settlement", 10),
+    ("trusted_payout_reference", "Payout reference", "settlement_bank", 10),
+    ("unique_bank_amount", "Unique bank amount and date", "settlement_bank", 40),
+    ("balance_equation", "Statement balance equation", "bank_balance", 10),
+)
+
+
+def ensure_rule_catalogue(session: Session, organisation_id: str) -> None:
+    existing = set(
+        session.scalars(select(ReconciliationRule.code).where(ReconciliationRule.organisation_id == organisation_id)).all()
+    )
+    for code, name, stage, priority in RULE_CATALOGUE:
+        if code in existing:
+            continue
+        session.add(
+            ReconciliationRule(
+                organisation_id=organisation_id,
+                code=code,
+                name=name,
+                stage=stage,
+                priority=priority,
+                parameters={},
+                is_active=True,
+            )
+        )
+    session.flush()
+
+
 def load_policy(session: Session, organisation_id: str, as_of: date) -> Policy:
+    ensure_rule_catalogue(session, organisation_id)
     setting = session.scalar(
         select(AppSetting).where(AppSetting.organisation_id == organisation_id, AppSetting.key == "tolerance")
     )
     value = setting.value if setting else {}
+    rules = session.scalars(select(ReconciliationRule).where(ReconciliationRule.organisation_id == organisation_id)).all()
+    known = {row.code: row.is_active for row in rules}
+    active = frozenset(code for code in DEFAULT_ACTIVE_RULES if known.get(code, True))
     return Policy(
         absolute_tolerance=Decimal(str(value.get("absolute_tolerance", "0.01"))),
         weak_match_window_days=int(value.get("weak_match_window_days", 5)),
@@ -85,8 +124,9 @@ def load_policy(session: Session, organisation_id: str, as_of: date) -> Policy:
         bank_timing_window_days=int(value.get("bank_timing_window_days", 10)),
         rounding=str(value.get("rounding", "HALF_EVEN")),
         as_of=as_of,
-        enable_weak_amount_match=bool(value.get("enable_weak_amount_match", True)),
-        enable_unique_bank_amount_match=bool(value.get("enable_unique_bank_amount_match", True)),
+        enable_weak_amount_match=bool(value.get("enable_weak_amount_match", True)) and "exact_amount_unique" in active,
+        enable_unique_bank_amount_match=bool(value.get("enable_unique_bank_amount_match", True)) and "unique_bank_amount" in active,
+        active_rules=active,
     )
 
 
@@ -238,6 +278,7 @@ def snapshot_hash(inputs: ReconInputs) -> str:
         "as_of": inputs.policy.as_of.isoformat(),
         "weak_amount": inputs.policy.enable_weak_amount_match,
         "bank_amount": inputs.policy.enable_unique_bank_amount_match,
+        "rules": sorted(inputs.policy.active_rules),
     }, sort_keys=True)])
     add("invoices", sorted(f"{row.id}|{row.amount}|{row.status}|{row.due_date}|{row.currency}" for row in inputs.invoices))
     add("payments", sorted(f"{row.id}|{row.amount}|{row.status}|{row.transaction_date}|{row.invoice_reference}|{row.currency}" for row in inputs.payments))
@@ -304,10 +345,7 @@ def run_reconciliation(
                 )
             )
         result = reconcile_all(inputs, policy)
-        match_ids: list[str | None] = []
-        for match in result.matches:
-            row = _persist_match(session, run.id, match)
-            match_ids.append(row.id)
+        match_ids = _persist_matches(session, run.id, result.matches)
         seen_keys: set[str] = set()
         for case in result.cases:
             match_id = None
@@ -316,17 +354,21 @@ def run_reconciliation(
             _upsert_case(session, organisation_id, run.id, case, match_id)
             seen_keys.add(case.case_key)
         _retire_stale_cases(session, organisation_id, seen_keys, actor_id)
-        for allocation in result.proposed_allocations:
-            session.add(
-                PaymentAllocation(
-                    payment_id=allocation.payment_id,
-                    invoice_id=allocation.invoice_id,
-                    amount=allocation.amount,
-                    currency=allocation.currency,
-                    allocation_source="engine",
-                    reconciliation_run_id=run.id,
-                )
-            )
+        allocation_rows = [
+            {
+                "id": new_id(),
+                "payment_id": allocation.payment_id,
+                "invoice_id": allocation.invoice_id,
+                "amount": allocation.amount,
+                "currency": allocation.currency,
+                "allocation_source": "engine",
+                "reconciliation_run_id": run.id,
+                "created_at": datetime.now(timezone.utc),
+            }
+            for allocation in result.proposed_allocations
+        ]
+        for chunk in _chunked_ids(allocation_rows, 1000):
+            session.execute(insert(PaymentAllocation), chunk)
         run.matched_count = sum(1 for item in result.matches if item.outcome == "matched")
         run.partial_count = sum(1 for item in result.matches if item.outcome == "partially_matched")
         run.unmatched_count = sum(1 for item in result.matches if item.outcome == "unmatched")
@@ -383,42 +425,55 @@ def run_reconciliation(
     return run
 
 
-def _persist_match(session: Session, run_id: str, match: Match) -> ReconciliationMatch:
-    row = ReconciliationMatch(
-        run_id=run_id,
-        stage=match.stage,
-        outcome=match.outcome,
-        match_type=match.match_type,
-        rule_code=match.rule_code,
-        confidence=match.confidence,
-        auto_finalised=match.auto_finalised,
-        currency=match.currency,
-        expected_amount=match.expected_amount,
-        actual_amount=match.actual_amount,
-        difference=match.difference,
-        evidence=_json_safe(match.evidence),
-        explanation=match.explanation,
-        scenario_id=match.scenario_id,
-    )
-    session.add(row)
-    session.flush()
-    seen: set[tuple[str, str]] = set()
-    for member in match.members:
-        key = (member.entity_type, member.entity_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        session.add(
-            ReconciliationMatchMember(
-                match_id=row.id,
-                entity_type=member.entity_type,
-                entity_id=member.entity_id,
-                side=member.side,
-                amount=member.amount,
-                currency=member.currency,
-            )
+def _persist_matches(session: Session, run_id: str, matches: list[Match]) -> list[str]:
+    """Insert matches in batches. One flush per row dominated a 10,000-payment run."""
+    match_rows = []
+    member_rows = []
+    ids: list[str] = []
+    for match in matches:
+        match_id = new_id()
+        ids.append(match_id)
+        match_rows.append(
+            {
+                "id": match_id,
+                "run_id": run_id,
+                "stage": match.stage,
+                "outcome": match.outcome,
+                "match_type": match.match_type,
+                "rule_code": match.rule_code,
+                "confidence": match.confidence,
+                "auto_finalised": match.auto_finalised,
+                "currency": match.currency,
+                "expected_amount": match.expected_amount,
+                "actual_amount": match.actual_amount,
+                "difference": match.difference,
+                "evidence": _json_safe(match.evidence),
+                "explanation": match.explanation,
+                "scenario_id": match.scenario_id,
+            }
         )
-    return row
+        seen: set[tuple[str, str]] = set()
+        for member in match.members:
+            key = (member.entity_type, member.entity_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            member_rows.append(
+                {
+                    "id": new_id(),
+                    "match_id": match_id,
+                    "entity_type": member.entity_type,
+                    "entity_id": member.entity_id,
+                    "side": member.side,
+                    "amount": member.amount,
+                    "currency": member.currency,
+                }
+            )
+    for chunk in _chunked_ids(match_rows, 1000):
+        session.execute(insert(ReconciliationMatch), chunk)
+    for chunk in _chunked_ids(member_rows, 1000):
+        session.execute(insert(ReconciliationMatchMember), chunk)
+    return ids
 
 
 def _upsert_case(session: Session, organisation_id: str, run_id: str, case: ExceptionCase, match_id: str | None) -> None:

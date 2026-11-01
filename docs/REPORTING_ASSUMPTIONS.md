@@ -11,6 +11,7 @@ Exports are internal templates for regulatory preparation. Nothing in this repos
 | outstanding_balances | Invoices still issued or partially paid. |
 | financial_exceptions, revenue_assurance | Current cases. The control total is open revenue exposure, not every case amount. |
 | trade_settlement_exposure | Trades in the period. The control total is notional of failed and delayed trades only. |
+| uk_payment_services_activity | Payment count, captured value, refund value, and chargeback value by currency. The control total is captured value. The columns follow the public categories in UK payment-statistics publications. The export says it is a preparation template, not a Bank of England or Payment Systems Regulator return. |
 
 Each run stores:
 
@@ -41,4 +42,4 @@ Currency amounts use half-even rounding to the minor unit unless a setting chang
 
 ## Retention
 
-The retention setting records how long raw records and exports are intended to be kept. This version does not delete them on a schedule. That is stated in the setting itself.
+The retention setting records how long raw records and exports are kept. An administrator, or the daily pipeline, runs the job. It deletes expired export files and unreferenced raw records. It does not delete canonical financial rows. If enforcement is off, the job records that it skipped and deletes nothing.

@@ -181,6 +181,7 @@ def _catalogue(session: Session, organisation_id: str, actor_id: str | None, as_
         ("exact_amount_unique", "Unique amount and date", "invoice_payment", 40),
         ("settlement_components", "Settlement component bridge", "payment_settlement", 10),
         ("trusted_payout_reference", "Payout reference", "settlement_bank", 10),
+        ("unique_bank_amount", "Unique bank amount and date", "settlement_bank", 40),
         ("balance_equation", "Statement balance equation", "bank_balance", 10),
     ):
         session.add(
@@ -226,8 +227,8 @@ def _catalogue(session: Session, organisation_id: str, actor_id: str | None, as_
                 value={
                     "raw_record_days": 2555,
                     "export_days": 365,
-                    "enforced": False,
-                    "note": "The retention period is recorded. Automatic deletion is not enabled.",
+                    "enforced": True,
+                    "note": "The retention job deletes expired export files and raw records that no financial row still references. Canonical transactions are kept.",
                 },
                 updated_at=now,
                 updated_by=actor_id,

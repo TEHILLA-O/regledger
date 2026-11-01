@@ -51,13 +51,21 @@ The interface and these endpoints call the same services:
 
 - `POST /api/v1/jobs/reconciliation`
 - `POST /api/v1/jobs/reporting`
+- `POST /api/v1/jobs/retention` (administrator)
 
 Repeating a reconciliation with an unchanged snapshot returns the existing run.
 
 ## Airflow
 
 ```powershell
-docker compose --profile orchestration up airflow
+docker compose --profile orchestration up --build airflow
+```
+
+The Airflow image installs dbt. The warehouse project is mounted at `/opt/airflow/dbt` and points at the Compose Postgres service. A fresh container has no metadata database, so a one-off pass migrates it first. When the API is already running on the host, skip the Compose backend and point Airflow at the host:
+
+```powershell
+docker compose --profile orchestration run --no-deps --rm -e REGLEDGER_API_URL=http://host.docker.internal:8000 airflow bash -c "airflow db migrate && airflow dags test daily_reconciliation_and_reporting 2026-04-15"
+docker compose --profile orchestration run --no-deps --rm airflow bash -c "airflow db migrate && airflow dags test warehouse_transformation 2026-04-15"
 ```
 
 DAGs live in `airflow/dags`. They sign in and call the API. They do not pass financial rows through XCom. The scheduler is optional: the product works with it stopped.
@@ -100,4 +108,4 @@ Requests get an `x-request-id`. Unhandled errors return `internal_error` and tha
 
 ## Backup and retention
 
-The database is the system of record. Back up PostgreSQL. Retention days are stored in settings and are not enforced by a purge job in this version.
+The database is the system of record. Back up PostgreSQL. When retention is enforced, the job deletes expired export files and raw records that no financial row still references, and writes an audit event. Canonical transactions stay.

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getToken } from "../api";
 import { ErrorNote, PageTitle, Panel, Pill, toneFor } from "../components/Shell";
 
-const types = ["transaction_volume", "settlement_reconciliation", "outstanding_balances", "financial_exceptions", "payment_activity", "revenue_assurance", "trade_settlement_exposure"];
+const types = ["transaction_volume", "settlement_reconciliation", "outstanding_balances", "financial_exceptions", "payment_activity", "revenue_assurance", "trade_settlement_exposure", "uk_payment_services_activity"];
 
 type Report = { id: string; report_type: string; status: string; template_version: string; disclaimer: string; control_totals: Record<string, unknown>; period_start: string; period_end: string };
 

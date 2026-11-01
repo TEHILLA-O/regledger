@@ -55,6 +55,13 @@ def run_report(token: str, report_type: str = "revenue_assurance", period_start:
     )
 
 
+def run_retention() -> dict:
+    email = os.environ.get("REGLEDGER_ADMIN_EMAIL", "admin@regledger.demo")
+    password = os.environ.get("REGLEDGER_ADMIN_PASSWORD", "DemoAdmin#2026")
+    token = _request("POST", "/api/v1/auth/login", {"email": email, "password": password})["access_token"]
+    return _request("POST", "/api/v1/jobs/retention", {}, token)
+
+
 def daily_pipeline(period_start: str = "2026-01-01", period_end: str = "2026-04-30") -> dict:
     """Health, source catalogue, idempotent reconciliation, then a reporting snapshot."""
     health = check_health()
@@ -64,6 +71,7 @@ def daily_pipeline(period_start: str = "2026-01-01", period_end: str = "2026-04-
     sources = list_sources(token)
     reconciliation = run_reconciliation(token, period_start, period_end)
     report = run_report(token, "revenue_assurance", period_start, period_end)
+    retention = run_retention()
     if reconciliation.get("status") != "succeeded":
         raise RuntimeError("Reconciliation did not succeed")
     if report.get("status") not in {"succeeded", "approved"}:
@@ -73,4 +81,5 @@ def daily_pipeline(period_start: str = "2026-01-01", period_end: str = "2026-04-
         "reconciliation_run_id": reconciliation.get("id"),
         "report_id": report.get("id"),
         "report_status": report.get("status"),
+        "retention": retention,
     }

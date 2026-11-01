@@ -41,7 +41,7 @@ services:
       - backend
 
   airflow:
-    image: apache/airflow:2.10.4
+    build: ./airflow
     profiles: ["orchestration"]
     environment:
       AIRFLOW__CORE__EXECUTOR: SequentialExecutor
@@ -50,8 +50,14 @@ services:
       REGLEDGER_API_URL: http://backend:8000
       REGLEDGER_DAG_EMAIL: analyst@regledger.demo
       REGLEDGER_DAG_PASSWORD: DemoAnalyst#2026
+      REGLEDGER_ADMIN_EMAIL: admin@regledger.demo
+      REGLEDGER_ADMIN_PASSWORD: DemoAdmin#2026
+      REGLEDGER_DBT_DIR: /opt/airflow/dbt
+      REGLEDGER_DBT_HOST: postgres
+      REGLEDGER_DBT_PORT: "5432"
     volumes:
       - ./airflow/dags:/opt/airflow/dags
+      - ./warehouse:/opt/airflow/dbt
     ports:
       - "8080:8080"
     command: standalone

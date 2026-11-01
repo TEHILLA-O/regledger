@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.money import ZERO, money
-from app.models.financial import Invoice, Payment, Settlement
+from app.models.financial import Chargeback, FinancialAccount, Invoice, Payment, Refund, Settlement
 from app.models.operations import ReportingRun, TradeRecord
 from app.models.reconciliation import ReconciliationException, ReconciliationRun
 from app.services.audit_service import record_audit
@@ -38,6 +38,7 @@ TEMPLATES = {
     "payment_activity": "1.0",
     "revenue_assurance": "1.0",
     "trade_settlement_exposure": "1.0",
+    "uk_payment_services_activity": "1.0",
 }
 
 
@@ -230,6 +231,8 @@ def _build(session, organisation_id, report_type, period_start, period_end):
             if row.counts_as_revenue_exposure and row.workflow_status in {"open", "under_investigation"}
         )
         return {"title": report_type.replace("_", " ").title(), "columns": list(rows[0].keys()) if rows else [], "rows": rows}, exposure
+    if report_type == "uk_payment_services_activity":
+        return _uk_payment_services_activity(session, organisation_id, period_start, period_end)
     trades = session.scalars(select(TradeRecord).where(TradeRecord.organisation_id == organisation_id)).all()
     rows = [
         {
@@ -245,6 +248,58 @@ def _build(session, organisation_id, report_type, period_start, period_end):
     ]
     open_notional = _currency_totals((row.currency, row.notional) for row in trades if row.status in {"failed", "delayed"} and period_start <= row.trade_date <= period_end)
     return {"title": "Trade settlement exposure", "columns": list(rows[0].keys()) if rows else [], "rows": rows}, open_notional
+
+
+def _uk_payment_services_activity(session, organisation_id, period_start, period_end):
+    """Preparation layout for payment count and value by currency.
+
+    The columns follow the public categories used in UK payment-statistics
+    publications: number of payments, value of payments, refunds, and
+    chargebacks. This is not a Bank of England or Payment Systems Regulator return.
+    """
+    payments = session.scalars(
+        select(Payment).where(
+            Payment.organisation_id == organisation_id,
+            Payment.transaction_date >= period_start,
+            Payment.transaction_date <= period_end,
+            Payment.status == "captured",
+        )
+    ).all()
+    account_ids = session.scalars(select(FinancialAccount.id).where(FinancialAccount.organisation_id == organisation_id)).all()
+    refunds = session.scalars(select(Refund).where(Refund.account_id.in_(account_ids))).all() if account_ids else []
+    chargebacks = session.scalars(select(Chargeback).where(Chargeback.account_id.in_(account_ids))).all() if account_ids else []
+    by_currency: dict[str, dict] = {}
+    for row in payments:
+        bucket = by_currency.setdefault(row.currency, {"count": 0, "amount": ZERO, "refunds": ZERO, "chargebacks": ZERO})
+        bucket["count"] += 1
+        bucket["amount"] += row.amount
+    for row in refunds:
+        if row.refund_date < period_start or row.refund_date > period_end:
+            continue
+        bucket = by_currency.setdefault(row.currency, {"count": 0, "amount": ZERO, "refunds": ZERO, "chargebacks": ZERO})
+        bucket["refunds"] += row.amount
+    for row in chargebacks:
+        if row.chargeback_date < period_start or row.chargeback_date > period_end:
+            continue
+        bucket = by_currency.setdefault(row.currency, {"count": 0, "amount": ZERO, "refunds": ZERO, "chargebacks": ZERO})
+        bucket["chargebacks"] += row.amount
+    rows = [
+        {
+            "currency": currency,
+            "payment_count": values["count"],
+            "amount": format(money(values["amount"], currency), "f"),
+            "refund_value": format(money(values["refunds"], currency), "f"),
+            "chargeback_value": format(money(values["chargebacks"], currency), "f"),
+            "specification": "UK payment statistics preparation v1.0",
+        }
+        for currency, values in sorted(by_currency.items())
+    ]
+    totals = {row["currency"]: row["amount"] for row in rows}
+    return {
+        "title": "UK payment services activity (preparation, not a certified return)",
+        "columns": list(rows[0].keys()) if rows else [],
+        "rows": rows,
+    }, totals
 
 
 def _currency_totals(pairs) -> dict:

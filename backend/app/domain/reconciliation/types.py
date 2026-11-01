@@ -10,6 +10,19 @@ from decimal import Decimal
 from typing import Any
 
 
+DEFAULT_ACTIVE_RULES = frozenset(
+    {
+        "trusted_reference",
+        "explicit_allocation",
+        "exact_amount_unique",
+        "settlement_components",
+        "trusted_payout_reference",
+        "unique_bank_amount",
+        "balance_equation",
+    }
+)
+
+
 @dataclass(frozen=True)
 class Policy:
     absolute_tolerance: Decimal = Decimal("0.01")
@@ -20,6 +33,7 @@ class Policy:
     as_of: date = date(2026, 4, 15)
     enable_weak_amount_match: bool = True
     enable_unique_bank_amount_match: bool = True
+    active_rules: frozenset[str] = field(default_factory=lambda: DEFAULT_ACTIVE_RULES)
     severity_weights: dict[str, Decimal] = field(
         default_factory=lambda: {
             "high": Decimal("3"),

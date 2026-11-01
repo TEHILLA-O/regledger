@@ -101,7 +101,8 @@ def reconcile_bank(
             by_reference_credit[txn.reference].append(txn)
 
     matched_settlements: set[str] = set()
-    for reference, group in sorted(by_reference_settlement.items()):
+    reference_groups = by_reference_settlement.items() if "trusted_payout_reference" in policy.active_rules else []
+    for reference, group in sorted(reference_groups):
         credit_group = by_reference_credit.get(reference, [])
         if not credit_group:
             continue
@@ -185,18 +186,22 @@ def reconcile_bank(
     open_credits = [item for item in usable if item.id not in consumed]
     credit_hits: dict[str, list[SettlementView]] = defaultdict(list)
     settlement_hits: dict[str, list[BankTxnView]] = defaultdict(list)
-    for settlement in open_settlements:
-        bank_account = bank_for.get(settlement.account_id)
+    use_unique_amount = policy.enable_unique_bank_amount_match and "unique_bank_amount" in policy.active_rules
+    credits_by_account: dict[tuple[str, str], list[BankTxnView]] = defaultdict(list)
+    if use_unique_amount:
         for txn in open_credits:
-            if txn.account_id != bank_account or txn.currency != settlement.currency:
-                continue
-            if not within_tolerance(txn.amount, settlement.net_amount, policy.absolute_tolerance):
-                continue
-            delta = abs((txn.value_date - settlement.settlement_date).days)
-            if delta > policy.bank_match_window_days:
-                continue
-            credit_hits[txn.id].append(settlement)
-            settlement_hits[settlement.id].append(txn)
+            credits_by_account[(txn.account_id, txn.currency)].append(txn)
+    if use_unique_amount:
+        for settlement in open_settlements:
+            bank_account = bank_for.get(settlement.account_id)
+            for txn in credits_by_account.get((bank_account, settlement.currency), []):
+                if not within_tolerance(txn.amount, settlement.net_amount, policy.absolute_tolerance):
+                    continue
+                delta = abs((txn.value_date - settlement.settlement_date).days)
+                if delta > policy.bank_match_window_days:
+                    continue
+                credit_hits[txn.id].append(settlement)
+                settlement_hits[settlement.id].append(txn)
 
     for settlement in sorted(open_settlements, key=lambda row: row.external_id):
         options = [] if not policy.enable_unique_bank_amount_match else settlement_hits.get(settlement.id, [])

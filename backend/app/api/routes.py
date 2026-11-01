@@ -34,7 +34,8 @@ from app.services.case_service import add_comment, transition
 from app.services.dashboard_service import dashboard, revenue_summary
 from app.services.ingestion_service import import_file
 from app.services.migration_service import rollback_migration, start_migration
-from app.services.recon_service import run_reconciliation
+from app.services.recon_service import ensure_rule_catalogue, run_reconciliation
+from app.services.retention_service import apply_retention
 from app.services.report_service import TEMPLATES, approve_report, generate_report, reporting_context
 from app.services.warehouse_service import catalogue, preview
 
@@ -76,6 +77,14 @@ class JobBody(BaseModel):
 
 class SettingBody(BaseModel):
     value: dict
+    reason: str | None = None
+
+
+class RuleBody(BaseModel):
+    name: str | None = None
+    priority: int | None = None
+    is_active: bool | None = None
+    parameters: dict | None = None
     reason: str | None = None
 
 
@@ -304,8 +313,41 @@ def reconciliation_matches(
 
 @router.get("/reconciliation-rules")
 def rules(user: User = Depends(require("read")), session: Session = Depends(get_db)):
+    ensure_rule_catalogue(session, user.organisation_id)
     rows = session.scalars(select(ReconciliationRule).where(ReconciliationRule.organisation_id == user.organisation_id).order_by(ReconciliationRule.priority)).all()
+    session.commit()
     return {"items": [_public(row) for row in rows]}
+
+
+@router.put("/reconciliation-rules/{code}")
+def update_rule(code: str, body: RuleBody, request: Request, user: User = Depends(require("rules")), session: Session = Depends(get_db)):
+    ensure_rule_catalogue(session, user.organisation_id)
+    row = session.scalar(select(ReconciliationRule).where(ReconciliationRule.organisation_id == user.organisation_id, ReconciliationRule.code == code))
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Rule not found"})
+    before = {"name": row.name, "priority": row.priority, "is_active": row.is_active, "parameters": row.parameters}
+    if body.name is not None:
+        row.name = body.name
+    if body.priority is not None:
+        row.priority = body.priority
+    if body.is_active is not None:
+        row.is_active = body.is_active
+    if body.parameters is not None:
+        row.parameters = body.parameters
+    record_audit(
+        session,
+        organisation_id=user.organisation_id,
+        actor_id=user.id,
+        action="reconciliation_rule.updated",
+        entity_type="reconciliation_rule",
+        entity_id=row.id,
+        summary={"code": code, "before": before, "after": {"name": row.name, "priority": row.priority, "is_active": row.is_active, "parameters": row.parameters}},
+        reason=body.reason,
+        request_id=request_id(request),
+    )
+    session.commit()
+    session.refresh(row)
+    return _public(row)
 
 
 @router.get("/exceptions")
@@ -476,6 +518,19 @@ def report_approve(report_id: str, request: Request, user: User = Depends(requir
     return _public(updated)
 
 
+@router.post("/jobs/retention")
+def job_retention(request: Request, user: User = Depends(require("rules")), session: Session = Depends(get_db)):
+    settings = get_settings()
+    return apply_retention(
+        session,
+        organisation_id=user.organisation_id,
+        actor_id=user.id,
+        upload_dir=settings.upload_dir,
+        export_dir=settings.export_dir,
+        request_id=request_id(request),
+    )
+
+
 @router.post("/jobs/reporting")
 def job_reporting(body: ReportBody, request: Request, user: User = Depends(require("report")), session: Session = Depends(get_db)):
     return create_report(body, request, user, session)
@@ -528,13 +583,21 @@ def audit(page: int = 1, page_size: int = 50, action: str | None = None, user: U
 
 @router.get("/settings")
 def get_settings_route(user: User = Depends(require("read")), session: Session = Depends(get_db)):
+    ensure_rule_catalogue(session, user.organisation_id)
     rows = session.scalars(select(AppSetting).where(AppSetting.organisation_id == user.organisation_id)).all()
     contracts = session.scalars(select(FeeContract).join(FinancialAccount, FinancialAccount.id == FeeContract.account_id).where(FinancialAccount.organisation_id == user.organisation_id)).all()
     accounts = session.scalars(select(FinancialAccount).where(FinancialAccount.organisation_id == user.organisation_id).order_by(FinancialAccount.code)).all()
+    account_by_id = {row.id: row for row in accounts}
+    fee_rows = []
+    for contract in contracts:
+        account = account_by_id.get(contract.account_id)
+        fee_rows.append({**_public(contract), "account_code": account.code if account else "", "account_name": account.name if account else ""})
+    session.commit()
     return {
         "settings": [_public(row) for row in rows],
-        "fee_contracts": [_public(row) for row in contracts],
+        "fee_contracts": fee_rows,
         "accounts": [_public(row) for row in accounts],
+        "rules": [_public(row) for row in session.scalars(select(ReconciliationRule).where(ReconciliationRule.organisation_id == user.organisation_id).order_by(ReconciliationRule.priority)).all()],
         "templates": TEMPLATES,
     }
 

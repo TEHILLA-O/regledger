@@ -74,6 +74,18 @@ def _case(cases, key):
     return found[0]
 
 
+def test_inactive_reference_rule_does_not_allocate():
+    policy = Policy(
+        as_of=AS_OF,
+        active_rules=frozenset(code for code in POLICY.active_rules if code != "trusted_reference"),
+    )
+    invoice = _invoice("i1", "INV-1", "100.00", date(2026, 1, 20))
+    payment = _payment("p1", "PAY-1", "100.00", date(2026, 1, 10), reference="INV-1")
+    _matches, cases, proposed = reconcile_invoices([invoice], [payment], [], policy)
+    assert proposed == []
+    assert any(item.root_cause == "missing_payment" for item in cases)
+
+
 def test_explicit_allocation_exact_match():
     invoice = _invoice("i1", "INV-1", "100.00", date(2026, 1, 20))
     payment = _payment("p1", "PAY-1", "100.00", date(2026, 1, 10))
@@ -228,6 +240,8 @@ def test_settlement_bridge_does_not_treat_fees_or_refunds_as_leakage():
     )
     assert matches[0].expected_amount == Decimal("9500.00")
     assert matches[0].actual_amount == Decimal("9420.00")
+    payment_members = [member.amount for member in matches[0].members if member.entity_type == "payment"]
+    assert sorted(payment_members) == [Decimal("1000.00"), Decimal("2000.00"), Decimal("3000.00"), Decimal("4000.00")]
     shortfall = _case(cases, "ps:s1:unexplained_shortfall")
     assert shortfall.amount_at_risk == Decimal("80.00")
     assert shortfall.classification == "potential_exposure"

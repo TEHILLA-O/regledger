@@ -1,7 +1,9 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, money } from "../api";
+import { DataTable } from "../components/DataTable";
 import { ErrorNote, PageTitle, Panel, Pill, toneFor } from "../components/Shell";
 
 type AmountRow = { key: string; currency: string; amount: string };
@@ -35,7 +37,15 @@ export function RevenuePage() {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const summary = useQuery({ queryKey: ["revenue"], queryFn: () => api<Summary>("/api/v1/revenue-assurance") });
-  const cases = useQuery({ queryKey: ["revenue-cases"], queryFn: () => api<{ items: CaseRow[] }>("/api/v1/exceptions?revenue_only=true&workflow_status=open&page_size=50") });
+  const cases = useQuery({ queryKey: ["revenue-cases"], queryFn: () => api<{ items: CaseRow[]; total: number }>("/api/v1/exceptions?revenue_only=true&page_size=50") });
+  const caseColumns = useMemo<ColumnDef<CaseRow, unknown>[]>(() => [
+    { accessorKey: "root_cause", header: "Cause" },
+    { id: "status", header: "Status", cell: ({ row }) => <Pill tone={toneFor(row.original.classification)}>{row.original.classification.replaceAll("_", " ")}</Pill> },
+    { id: "expected", header: "Expected", cell: ({ row }) => <span className="num">{money(row.original.expected_amount, row.original.currency)}</span> },
+    { id: "actual", header: "Actual", cell: ({ row }) => <span className="num">{money(row.original.actual_amount, row.original.currency)}</span> },
+    { id: "risk", header: "At risk", cell: ({ row }) => <span className="num">{money(row.original.amount_at_risk, row.original.currency)}</span> },
+    { id: "priority", header: "Priority", cell: ({ row }) => <span className="num">{Number(row.original.priority_score).toFixed(0)}</span> },
+  ], []);
   const detail = useQuery({ queryKey: ["case", selectedId], enabled: Boolean(selectedId), queryFn: () => api<Detail>(`/api/v1/exceptions/${selectedId}`) });
   const act = useMutation({
     mutationFn: async (payload: { id: string; status: string; reason: string }) => api(`/api/v1/exceptions/${payload.id}/transition`, { method: "POST", body: JSON.stringify({ status: payload.status, reason: payload.reason }) }),
@@ -76,21 +86,7 @@ export function RevenuePage() {
         </Panel>
       </div>
       <Panel className="mt-4">
-        <table>
-          <thead><tr><th>Cause</th><th>Status</th><th>Expected</th><th>Actual</th><th>At risk</th><th>Priority</th></tr></thead>
-          <tbody>
-            {cases.data?.items.map((item) => (
-              <tr key={item.id} className="cursor-pointer" onClick={() => setSelectedId(item.id)}>
-                <td>{item.root_cause}</td>
-                <td><Pill tone={toneFor(item.classification)}>{item.classification.replaceAll("_", " ")}</Pill></td>
-                <td className="num">{money(item.expected_amount, item.currency)}</td>
-                <td className="num">{money(item.actual_amount, item.currency)}</td>
-                <td className="num">{money(item.amount_at_risk, item.currency)}</td>
-                <td className="num">{Number(item.priority_score).toFixed(0)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DataTable columns={caseColumns} data={cases.data?.items ?? []} onRow={(row) => setSelectedId(row.id)} />
         {!cases.data?.items.length ? <p className="p-4 text-sm text-stone-500">No open revenue-exposure cases.</p> : null}
       </Panel>
       {detail.data ? <CaseCard detail={detail.data} pending={act.isPending} error={act.error as Error | null} onAct={(status, reason) => act.mutate({ id: detail.data!.id, status, reason })} /> : null}

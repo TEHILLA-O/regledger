@@ -3,8 +3,8 @@ regledger:
   outputs:
     dev:
       type: postgres
-      host: localhost
-      port: 5435
+      host: "{{ env_var('REGLEDGER_DBT_HOST', 'localhost') }}"
+      port: "{{ env_var('REGLEDGER_DBT_PORT', '5435') | as_number }}"
       user: regledger
       password: regledger
       dbname: regledger
