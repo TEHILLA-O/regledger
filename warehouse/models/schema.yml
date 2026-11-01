@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: stg_invoices
+    columns:
+      - name: invoice_id
+        tests: [unique, not_null]
+      - name: currency
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["GBP", "EUR", "USD"]
+  - name: stg_payments
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+      - name: amount
+        tests: [not_null]
+  - name: stg_settlements
+    columns:
+      - name: settlement_id
+        tests: [unique, not_null]
+  - name: fct_payments
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+  - name: fct_settlements
+    columns:
+      - name: settlement_id
+        tests: [unique, not_null]
+  - name: fct_revenue_exposure
+    columns:
+      - name: exception_id
+        tests: [unique, not_null]
+      - name: amount_at_risk
+        tests: [not_null]
+  - name: dim_account
+    columns:
+      - name: account_id
+        tests: [unique, not_null]
+  - name: dim_currency
+    columns:
+      - name: currency
+        tests: [unique, not_null]
+  - name: mart_regulatory_reporting
+    columns:
+      - name: currency
+        tests: [unique, not_null]

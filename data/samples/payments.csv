@@ -1,0 +1,4 @@
+external_id,amount,currency,transaction_date,account_code,invoice_reference,status
+SAMPLE-PAY-1,42.00,GBP,2026-02-18,gbp-harbour,SAMPLE-INV-1,captured
+SAMPLE-PAY-2,not-money,GBP,2026-02-18,gbp-harbour,,captured
+SAMPLE-PAY-3,15.00,GBP,2026-02-18,missing-account,,captured

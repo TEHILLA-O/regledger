@@ -1,0 +1,6 @@
+legacy_ref,customer,amt,ccy,paid_on,merchant_code
+LEG-100,North Pier Ltd,25.40,GBP,2026-02-02,gbp-harbour
+LEG-100,North Pier Ltd,25.40,GBP,2026-02-02,gbp-harbour
+LEG-101,Broken Row,12.00,POUND,02/02/2026,gbp-harbour
+LEG-102,Missing Amount,,GBP,2026-02-03,gbp-harbour
+LEG-103,Good Second,8.75,GBP,2026-02-04,gbp-moor
