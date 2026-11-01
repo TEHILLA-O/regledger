@@ -24,6 +24,7 @@ airflow.db
 warehouse/target/
 warehouse/dbt_packages/
 warehouse/logs/
+warehouse/.user.yml
 
 .DS_Store
 Thumbs.db
