@@ -38,7 +38,6 @@ export function Shell({ children, name }: { children: ReactNode; name: string })
           <BookOpen size={18} />
           <div>
             <div className="text-sm font-semibold tracking-wide">RegLedger</div>
-            <div className="text-[11px] text-stone-400">Synthetic demonstration</div>
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-1 md:px-3">

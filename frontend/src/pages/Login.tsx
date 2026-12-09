@@ -2,13 +2,6 @@ import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, setToken } from "../api";
 
-const demos = [
-  ["analyst@regledger.demo", "DemoAnalyst#2026", "Finance analyst"],
-  ["reviewer@regledger.demo", "DemoReviewer#2026", "Reviewer"],
-  ["auditor@regledger.demo", "DemoAuditor#2026", "Auditor"],
-  ["admin@regledger.demo", "DemoAdmin#2026", "Administrator"],
-];
-
 export function LoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("analyst@regledger.demo");
@@ -42,7 +35,6 @@ export function LoginPage() {
       <section className="flex items-center justify-center px-6 py-16">
         <form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-line bg-card p-8 shadow-sm">
           <h2 className="text-xl font-semibold">Sign in</h2>
-          <p className="mt-2 text-sm text-stone-600">This environment contains synthetic demonstration data only.</p>
           <label className="mt-6 block text-sm">
             Email
             <input className="mt-1 w-full rounded-md border border-line px-3 py-2" value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -53,21 +45,6 @@ export function LoginPage() {
           </label>
           {error ? <p className="mt-3 text-sm text-clay">{error}</p> : null}
           <button className="mt-6 w-full rounded-md bg-teal px-4 py-2 text-white" type="submit">Continue</button>
-          <div className="mt-6 grid grid-cols-2 gap-2">
-            {demos.map(([demoEmail, demoPassword, label]) => (
-              <button
-                key={demoEmail}
-                type="button"
-                className="rounded-md border border-line px-2 py-2 text-left text-xs"
-                onClick={() => {
-                  setEmail(demoEmail);
-                  setPassword(demoPassword);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
         </form>
       </section>
     </div>
