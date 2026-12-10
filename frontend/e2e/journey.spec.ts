@@ -7,7 +7,8 @@ const sample = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..
 test("analyst imports, reconciles, investigates, and reports", async ({ page }) => {
   test.setTimeout(120000);
   await page.goto("/login");
-  await page.getByRole("button", { name: "Finance analyst" }).click();
+  await expect(page.getByLabel("Email")).toHaveValue("analyst@regledger.demo");
+  await expect(page.getByLabel("Password")).toHaveValue("DemoAnalyst#2026");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Executive overview" })).toBeVisible();
 
